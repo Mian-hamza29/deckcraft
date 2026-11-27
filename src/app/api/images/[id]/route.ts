@@ -1,9 +1,29 @@
+import { NextResponse } from "next/server";
 import { readStored, sniffMime } from "@/lib/server/imageService";
 
-export async function GET(_req: Request, { params }: { params: { id: string } }) {
-  const buf = await readStored(params.id);
-  if (!buf) return new Response("Not found", { status: 404 });
-  return new Response(new Uint8Array(buf), {
-    headers: { "Content-Type": sniffMime(buf), "Cache-Control": "public, max-age=31536000, immutable" },
-  });
+const FALLBACK_IMAGE = "https://images.unsplash.com/photo-1518531933037-91b2f5f229cc?auto=format&fit=crop&w=1200&q=80";
+
+export async function GET(
+  _request: Request,
+  { params }: { params: { id: string } }
+) {
+  try {
+    const id = params.id;
+    const buf = await readStored(id);
+    
+    // Agar Vercel serverless par file missing ho, to direct Unsplash par redirect karein
+    if (!buf) {
+      return NextResponse.redirect(FALLBACK_IMAGE);
+    }
+    
+    const mime = sniffMime(buf);
+    return new Response(buf, {
+      headers: {
+        "Content-Type": mime,
+        "Cache-Control": "public, max-age=31536000, immutable",
+      },
+    });
+  } catch {
+    return NextResponse.redirect(FALLBACK_IMAGE);
+  }
 }
