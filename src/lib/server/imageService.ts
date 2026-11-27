@@ -4,13 +4,6 @@ import path from "path";
 import { ApiError, IMAGE_MODEL, openai, useUnsplash } from "./openai";
 import type { AspectRatio } from "../types";
 
-/**
-- Image service. Images come from a real AI image-generation API (OpenAI).
-- Storage is a simple local-disk store keyed by a hash of prompt+style+size, so
-- an identical request is never generated (or billed) twice. To move to S3 or
-- another provider, only `readStored` / `writeStored` / `generate` need to change.
- */
-
 // On Vercel (serverless) the filesystem is read-only except /tmp.
 const DIR = process.env.VERCEL
   ? path.join("/tmp", "deckcraft-images")
@@ -78,16 +71,13 @@ const PUBLIC_FALLBACK_IMAGES = [
   "https://images.unsplash.com/photo-1460925895917-afdab827c52f?auto=format&fit=crop&w=1200&q=80",
 ];
 
-async function fetchUnsplashImage(prompt: string, aspect: AspectRatio, nonce?: string): Promise<Buffer> {
+async function fetchUnsplashUrl(prompt: string, aspect: AspectRatio, nonce?: string): Promise<string> {
   const key = process.env.UNSPLASH_ACCESS_KEY?.trim();
 
-  // Key na hone par direct high-resolution Unsplash CDN fallback images fetch karein
+  // Key na hone par direct HD image CDN link return karein
   if (!key) {
     const hashIdx = createHash("sha1").update(prompt + (nonce || "")).digest()[0];
-    const chosenUrl = PUBLIC_FALLBACK_IMAGES[hashIdx % PUBLIC_FALLBACK_IMAGES.length];
-    const fallbackRes = await fetch(chosenUrl);
-    if (fallbackRes.ok) return Buffer.from(await fallbackRes.arrayBuffer());
-    throw new ApiError(502, "Could not fetch public fallback image.");
+    return PUBLIC_FALLBACK_IMAGES[hashIdx % PUBLIC_FALLBACK_IMAGES.length];
   }
 
   const orientation = aspect === "1:1" ? "squarish" : "landscape";
@@ -103,45 +93,38 @@ async function fetchUnsplashImage(prompt: string, aspect: AspectRatio, nonce?: s
   ].filter(Boolean);
 
   for (const q of queries) {
-    const searchUrl = new URL("https://api.unsplash.com/search/photos");
-    searchUrl.searchParams.set("query", q);
-    searchUrl.searchParams.set("orientation", orientation);
-    searchUrl.searchParams.set("per_page", "10");
+    try {
+      const searchUrl = new URL("https://api.unsplash.com/search/photos");
+      searchUrl.searchParams.set("query", q);
+      searchUrl.searchParams.set("orientation", orientation);
+      searchUrl.searchParams.set("per_page", "10");
 
-    const res = await fetch(searchUrl.toString(), {
-      headers: { Authorization: `Client-ID ${key}` },
-    });
+      const res = await fetch(searchUrl.toString(), {
+        headers: { Authorization: `Client-ID ${key}` },
+      });
 
-    if (res.status === 401 || res.status === 403) {
-      const fallbackRes = await fetch(PUBLIC_FALLBACK_IMAGES[0]);
-      if (fallbackRes.ok) return Buffer.from(await fallbackRes.arrayBuffer());
-      throw new ApiError(401, "Unsplash API key was rejected or rate-limited.");
+      if (!res.ok) continue;
+
+      const data = (await res.json()) as {
+        results?: Array<{ urls?: { regular?: string; small?: string } }>;
+      };
+      const results = data.results || [];
+      if (results.length === 0) continue;
+
+      let idx = 0;
+      if (nonce) {
+        const hash = createHash("sha1").update(nonce).digest()[0];
+        idx = hash % results.length;
+      }
+      const imgUrl = results[idx]?.urls?.regular || results[idx]?.urls?.small;
+      if (imgUrl) return imgUrl;
+    } catch {
+      continue;
     }
-    if (!res.ok) continue;
-
-    const data = (await res.json()) as {
-      results?: Array<{ urls?: { regular?: string; small?: string } }>;
-    };
-    const results = data.results || [];
-    if (results.length === 0) continue;
-
-    let idx = 0;
-    if (nonce) {
-      const hash = createHash("sha1").update(nonce).digest()[0];
-      idx = hash % results.length;
-    }
-    const imgUrl = results[idx]?.urls?.regular || results[idx]?.urls?.small;
-    if (!imgUrl) continue;
-
-    const imgRes = await fetch(imgUrl);
-    if (!imgRes.ok) continue;
-    return Buffer.from(await imgRes.arrayBuffer());
   }
 
-  const fallbackRes = await fetch(PUBLIC_FALLBACK_IMAGES[0]);
-  if (fallbackRes.ok) return Buffer.from(await fallbackRes.arrayBuffer());
-
-  throw new ApiError(502, "Could not find a matching Unsplash image.");
+  const hashIdx = createHash("sha1").update(prompt + (nonce || "")).digest()[0];
+  return PUBLIC_FALLBACK_IMAGES[hashIdx % PUBLIC_FALLBACK_IMAGES.length];
 }
 
 export async function generateImage(opts: {
@@ -153,14 +136,14 @@ export async function generateImage(opts: {
   const { prompt, themeStyle, aspect, nonce } = opts;
   if (!prompt || prompt.trim().length < 3) throw new ApiError(400, "Image prompt is empty.");
   const id = imageKey(prompt, themeStyle, aspect, nonce);
-  const existing = await readStored(id);
-  if (existing) return { id, url: `/api/images/${id}`, cached: true };
 
   if (useUnsplash()) {
-    const buf = await fetchUnsplashImage(prompt, aspect, nonce);
-    await writeStored(id, buf);
-    return { id, url: `/api/images/${id}`, cached: false };
+    const imageUrl = await fetchUnsplashUrl(prompt, aspect, nonce);
+    return { id, url: imageUrl, cached: false };
   }
+
+  const existing = await readStored(id);
+  if (existing) return { id, url: `/api/images/${id}`, cached: true };
 
   const full = buildPrompt(prompt, themeStyle);
   const size = sizeFor(aspect, IMAGE_MODEL);
