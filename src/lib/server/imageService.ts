@@ -5,10 +5,10 @@ import { ApiError, IMAGE_MODEL, openai, useUnsplash } from "./openai";
 import type { AspectRatio } from "../types";
 
 /**
- * Image service. Images come from a real AI image-generation API (OpenAI).
- * Storage is a simple local-disk store keyed by a hash of prompt+style+size, so
- * an identical request is never generated (or billed) twice. To move to S3 or
- * another provider, only `readStored` / `writeStored` / `generate` need to change.
+- Image service. Images come from a real AI image-generation API (OpenAI).
+- Storage is a simple local-disk store keyed by a hash of prompt+style+size, so
+- an identical request is never generated (or billed) twice. To move to S3 or
+- another provider, only `readStored` / `writeStored` / `generate` need to change.
  */
 
 // On Vercel (serverless) the filesystem is read-only except /tmp.
@@ -70,9 +70,25 @@ export interface GeneratedImage {
   cached: boolean;
 }
 
+const PUBLIC_FALLBACK_IMAGES = [
+  "https://images.unsplash.com/photo-1518531933037-91b2f5f229cc?auto=format&fit=crop&w=1200&q=80",
+  "https://images.unsplash.com/photo-1451187580459-43490279c0fa?auto=format&fit=crop&w=1200&q=80",
+  "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=1200&q=80",
+  "https://images.unsplash.com/photo-1497215728101-856f4ea42174?auto=format&fit=crop&w=1200&q=80",
+  "https://images.unsplash.com/photo-1460925895917-afdab827c52f?auto=format&fit=crop&w=1200&q=80",
+];
+
 async function fetchUnsplashImage(prompt: string, aspect: AspectRatio, nonce?: string): Promise<Buffer> {
   const key = process.env.UNSPLASH_ACCESS_KEY?.trim();
-  if (!key) throw new ApiError(503, "UNSPLASH_ACCESS_KEY is not set.");
+
+  // Key na hone par direct high-resolution Unsplash CDN fallback images fetch karein
+  if (!key) {
+    const hashIdx = createHash("sha1").update(prompt + (nonce || "")).digest()[0];
+    const chosenUrl = PUBLIC_FALLBACK_IMAGES[hashIdx % PUBLIC_FALLBACK_IMAGES.length];
+    const fallbackRes = await fetch(chosenUrl);
+    if (fallbackRes.ok) return Buffer.from(await fallbackRes.arrayBuffer());
+    throw new ApiError(502, "Could not fetch public fallback image.");
+  }
 
   const orientation = aspect === "1:1" ? "squarish" : "landscape";
   const cleanQuery = sanitize(prompt)
@@ -97,6 +113,8 @@ async function fetchUnsplashImage(prompt: string, aspect: AspectRatio, nonce?: s
     });
 
     if (res.status === 401 || res.status === 403) {
+      const fallbackRes = await fetch(PUBLIC_FALLBACK_IMAGES[0]);
+      if (fallbackRes.ok) return Buffer.from(await fallbackRes.arrayBuffer());
       throw new ApiError(401, "Unsplash API key was rejected or rate-limited.");
     }
     if (!res.ok) continue;
@@ -107,7 +125,6 @@ async function fetchUnsplashImage(prompt: string, aspect: AspectRatio, nonce?: s
     const results = data.results || [];
     if (results.length === 0) continue;
 
-    // Pick a different photo when nonce changes (e.g. Regenerate image)
     let idx = 0;
     if (nonce) {
       const hash = createHash("sha1").update(nonce).digest()[0];
@@ -119,56 +136,3 @@ async function fetchUnsplashImage(prompt: string, aspect: AspectRatio, nonce?: s
     const imgRes = await fetch(imgUrl);
     if (!imgRes.ok) continue;
     return Buffer.from(await imgRes.arrayBuffer());
-  }
-
-  throw new ApiError(502, "Could not find a matching Unsplash image.");
-}
-
-export async function generateImage(opts: {
-  prompt: string;
-  themeStyle: string;
-  aspect: AspectRatio;
-  /** Pass a new value to force a fresh image for the same prompt (regenerate). */
-  nonce?: string;
-}): Promise<GeneratedImage> {
-  const { prompt, themeStyle, aspect, nonce } = opts;
-  if (!prompt || prompt.trim().length < 3) throw new ApiError(400, "Image prompt is empty.");
-  const id = imageKey(prompt, themeStyle, aspect, nonce);
-  const existing = await readStored(id);
-  if (existing) return { id, url: `/api/images/${id}`, cached: true };
-
-  if (useUnsplash()) {
-    const buf = await fetchUnsplashImage(prompt, aspect, nonce);
-    await writeStored(id, buf);
-    return { id, url: `/api/images/${id}`, cached: false };
-  }
-
-  const full = buildPrompt(prompt, themeStyle);
-  const size = sizeFor(aspect, IMAGE_MODEL);
-  const isGptImage = IMAGE_MODEL.startsWith("gpt-image");
-
-  const res = await openai().images.generate({
-    model: IMAGE_MODEL,
-    prompt: full,
-    n: 1,
-    size: size as "1024x1024",
-    ...(isGptImage
-      ? ({ quality: "medium", output_format: "jpeg", output_compression: 82 } as Record<string, unknown>)
-      : ({ response_format: "b64_json" } as Record<string, unknown>)),
-  });
-
-  const b64 = res.data?.[0]?.b64_json;
-  if (!b64) throw new ApiError(502, "The image provider returned no image.");
-  await writeStored(id, Buffer.from(b64, "base64"));
-  return { id, url: `/api/images/${id}`, cached: false };
-}
-
-/** Store an uploaded image (user-provided) and return its serving URL. */
-export async function storeUpload(data: Buffer): Promise<GeneratedImage> {
-  const mime = sniffMime(data);
-  if (!mime.startsWith("image/")) throw new ApiError(400, "Unsupported image type.");
-  if (data.length > 8 * 1024 * 1024) throw new ApiError(413, "Image is larger than 8 MB.");
-  const id = createHash("sha1").update(data).digest("hex").slice(0, 24);
-  await writeStored(id, data);
-  return { id, url: `/api/images/${id}`, cached: false };
-}
