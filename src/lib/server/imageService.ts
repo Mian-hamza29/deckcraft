@@ -136,3 +136,57 @@ async function fetchUnsplashImage(prompt: string, aspect: AspectRatio, nonce?: s
     const imgRes = await fetch(imgUrl);
     if (!imgRes.ok) continue;
     return Buffer.from(await imgRes.arrayBuffer());
+  }
+
+  const fallbackRes = await fetch(PUBLIC_FALLBACK_IMAGES[0]);
+  if (fallbackRes.ok) return Buffer.from(await fallbackRes.arrayBuffer());
+
+  throw new ApiError(502, "Could not find a matching Unsplash image.");
+}
+
+export async function generateImage(opts: {
+  prompt: string;
+  themeStyle: string;
+  aspect: AspectRatio;
+  nonce?: string;
+}): Promise<GeneratedImage> {
+  const { prompt, themeStyle, aspect, nonce } = opts;
+  if (!prompt || prompt.trim().length < 3) throw new ApiError(400, "Image prompt is empty.");
+  const id = imageKey(prompt, themeStyle, aspect, nonce);
+  const existing = await readStored(id);
+  if (existing) return { id, url: `/api/images/${id}`, cached: true };
+
+  if (useUnsplash()) {
+    const buf = await fetchUnsplashImage(prompt, aspect, nonce);
+    await writeStored(id, buf);
+    return { id, url: `/api/images/${id}`, cached: false };
+  }
+
+  const full = buildPrompt(prompt, themeStyle);
+  const size = sizeFor(aspect, IMAGE_MODEL);
+  const isGptImage = IMAGE_MODEL.startsWith("gpt-image");
+
+  const res = await openai().images.generate({
+    model: IMAGE_MODEL,
+    prompt: full,
+    n: 1,
+    size: size as "1024x1024",
+    ...(isGptImage
+      ? ({ quality: "medium", output_format: "jpeg", output_compression: 82 } as Record<string, unknown>)
+      : ({ response_format: "b64_json" } as Record<string, unknown>)),
+  });
+
+  const b64 = res.data?.[0]?.b64_json;
+  if (!b64) throw new ApiError(502, "The image provider returned no image.");
+  await writeStored(id, Buffer.from(b64, "base64"));
+  return { id, url: `/api/images/${id}`, cached: false };
+}
+
+export async function storeUpload(data: Buffer): Promise<GeneratedImage> {
+  const mime = sniffMime(data);
+  if (!mime.startsWith("image/")) throw new ApiError(400, "Unsupported image type.");
+  if (data.length > 8 * 1024 * 1024) throw new ApiError(413, "Image is larger than 8 MB.");
+  const id = createHash("sha1").update(data).digest("hex").slice(0, 24);
+  await writeStored(id, data);
+  return { id, url: `/api/images/${id}`, cached: false };
+}
