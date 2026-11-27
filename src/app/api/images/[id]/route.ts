@@ -17,7 +17,7 @@ export async function GET(
     }
     
     const mime = sniffMime(buf);
-    return new Response(buf, {
+    return new Response(new Uint8Array(buf), {
       headers: {
         "Content-Type": mime,
         "Cache-Control": "public, max-age=31536000, immutable",
