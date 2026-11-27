@@ -11,7 +11,10 @@ import type { AspectRatio } from "../types";
  * another provider, only `readStored` / `writeStored` / `generate` need to change.
  */
 
-const DIR = path.join(process.cwd(), ".data", "images");
+// On Vercel (serverless) the filesystem is read-only except /tmp.
+const DIR = process.env.VERCEL
+  ? path.join("/tmp", "deckcraft-images")
+  : path.join(process.cwd(), ".data", "images");
 
 function sizeFor(aspect: AspectRatio, model: string): string {
   const dalle3 = model.startsWith("dall-e-3");

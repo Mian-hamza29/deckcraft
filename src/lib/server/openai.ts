@@ -13,7 +13,8 @@ export function hasGeminiKey(): boolean {
 }
 
 export function useUnsplash(): boolean {
-  return (process.env.IMAGE_PROVIDER === "unsplash" || !hasOpenAIKey()) && rawUnsplashKey().length > 0;
+  // OpenAI key na hone par direct Unsplash image engine allow karein
+  return !hasOpenAIKey() || process.env.IMAGE_PROVIDER === "unsplash";
 }
 
 export const TEXT_MODEL = hasOpenAIKey()
@@ -27,7 +28,7 @@ export function hasKey(): boolean {
 }
 
 export function hasImageKey(): boolean {
-  return hasOpenAIKey() || useUnsplash();
+  return true;
 }
 
 let client: OpenAI | null = null;
