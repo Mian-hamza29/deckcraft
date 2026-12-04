@@ -4,6 +4,11 @@ import path from "path";
 import { ApiError, IMAGE_MODEL, openai, useUnsplash } from "./openai";
 import type { AspectRatio } from "../types";
 
+/**
+ * Image service. Supports OpenAI image generation and topic-aware Unsplash search.
+ * Storage uses local disk in development and /tmp on Vercel serverless.
+ */
+
 // On Vercel (serverless) the filesystem is read-only except /tmp.
 const DIR = process.env.VERCEL
   ? path.join("/tmp", "deckcraft-images")
@@ -29,7 +34,7 @@ export function buildPrompt(slidePrompt: string, themeStyle: string): string {
 }
 
 export function imageKey(prompt: string, style: string, aspect: AspectRatio, nonce = ""): string {
-  return createHash("sha1").update(`${IMAGE_MODEL}|${aspect}|${style}|${prompt}|${nonce}`).digest("hex").slice(0, 24);
+  return createHash("sha1").update(`v2|${IMAGE_MODEL}|${aspect}|${style}|${prompt}|${nonce}`).digest("hex").slice(0, 24);
 }
 
 async function ensureDir() {
@@ -63,68 +68,148 @@ export interface GeneratedImage {
   cached: boolean;
 }
 
-const PUBLIC_FALLBACK_IMAGES = [
-  "https://images.unsplash.com/photo-1518531933037-91b2f5f229cc?auto=format&fit=crop&w=1200&q=80",
-  "https://images.unsplash.com/photo-1451187580459-43490279c0fa?auto=format&fit=crop&w=1200&q=80",
-  "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=1200&q=80",
-  "https://images.unsplash.com/photo-1497215728101-856f4ea42174?auto=format&fit=crop&w=1200&q=80",
-  "https://images.unsplash.com/photo-1460925895917-afdab827c52f?auto=format&fit=crop&w=1200&q=80",
-];
+const STOP_WORDS = new Set([
+  "a", "an", "the", "and", "or", "but", "of", "in", "on", "at", "to", "for", "with", "by", "from",
+  "into", "over", "under", "through", "across", "around", "about", "as", "is", "are", "was", "were",
+  "be", "been", "this", "that", "these", "those", "its", "their", "subject", "area", "scene",
+  "visual", "style", "background", "image", "photo", "photograph", "picture", "illustration",
+  "showing", "depicting", "featuring", "capturing", "highlighting", "representing", "mood",
+  "lighting", "light", "warm", "soft", "natural", "dramatic", "cinematic", "modern", "clean",
+  "minimal", "editorial", "professional", "high", "quality", "resolution", "detailed", "shot",
+  "close", "closeup", "wide", "angle", "view", "perspective", "composition", "negative", "space",
+  "no", "text", "letters", "logos", "watermarks", "slide", "presentation",
+]);
 
-async function fetchUnsplashUrl(prompt: string, aspect: AspectRatio, nonce?: string): Promise<string> {
-  const key = process.env.UNSPLASH_ACCESS_KEY?.trim();
+function extractKeywords(raw: string): string[] {
+  return raw
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, " ")
+    .split(/\s+/)
+    .map((w) => w.replace(/^-+|-+$/g, ""))
+    .filter((w) => w.length >= 3 && !STOP_WORDS.has(w));
+}
 
-  // Key na hone par direct HD image CDN link return karein
-  if (!key) {
-    const hashIdx = createHash("sha1").update(prompt + (nonce || "")).digest()[0];
-    return PUBLIC_FALLBACK_IMAGES[hashIdx % PUBLIC_FALLBACK_IMAGES.length];
+function buildSearchQueries(prompt: string): string[] {
+  let topicPart = "";
+  let scenePart = prompt;
+
+  const anchored = prompt.match(/Subject area:\s*(.+?)\.\s*Scene:\s*([\s\S]+)/i);
+  if (anchored) {
+    topicPart = anchored[1].trim();
+    scenePart = anchored[2].trim();
   }
 
-  const orientation = aspect === "1:1" ? "squarish" : "landscape";
-  const cleanQuery = sanitize(prompt)
-    .replace(/[^a-zA-Z0-9\s-]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+  const topicWords = Array.from(new Set(extractKeywords(topicPart)));
+  const sceneWords = Array.from(new Set(extractKeywords(scenePart))).filter((w) => !topicWords.includes(w));
 
-  const queries = [
-    cleanQuery.split(" ").slice(0, 6).join(" "),
-    cleanQuery.split(" ").slice(0, 3).join(" "),
-    "abstract minimal background",
-  ].filter(Boolean);
+  const candidates = [
+    [...topicWords.slice(0, 2), ...sceneWords.slice(0, 3)].join(" "),
+    [...sceneWords.slice(0, 3), ...topicWords.slice(0, 1)].join(" "),
+    sceneWords.slice(0, 3).join(" "),
+    topicWords.slice(0, 3).join(" "),
+    topicWords.slice(0, 1).join(" "),
+    sceneWords.slice(0, 1).join(" "),
+  ]
+    .map((q) => q.trim())
+    .filter(Boolean);
 
-  for (const q of queries) {
-    try {
-      const searchUrl = new URL("https://api.unsplash.com/search/photos");
-      searchUrl.searchParams.set("query", q);
-      searchUrl.searchParams.set("orientation", orientation);
-      searchUrl.searchParams.set("per_page", "10");
+  return Array.from(new Set(candidates));
+}
 
-      const res = await fetch(searchUrl.toString(), {
-        headers: { Authorization: `Client-ID ${key}` },
-      });
+async function searchWikimediaImage(query: string, seedHash: number): Promise<string | null> {
+  try {
+    const url = new URL("https://commons.wikimedia.org/w/api.php");
+    url.searchParams.set("action", "query");
+    url.searchParams.set("generator", "search");
+    url.searchParams.set("gsrsearch", `${query} filetype:bitmap`);
+    url.searchParams.set("gsrnamespace", "6");
+    url.searchParams.set("gsrlimit", "8");
+    url.searchParams.set("prop", "imageinfo");
+    url.searchParams.set("iiprop", "url|mime|size");
+    url.searchParams.set("iiurlwidth", "1280");
+    url.searchParams.set("format", "json");
 
-      if (!res.ok) continue;
+    const res = await fetch(url.toString(), {
+      headers: { "User-Agent": "DeckCraftAI/1.0" },
+    });
+    if (!res.ok) return null;
 
-      const data = (await res.json()) as {
-        results?: Array<{ urls?: { regular?: string; small?: string } }>;
+    const data = (await res.json()) as {
+      query?: {
+        pages?: Record<
+          string,
+          { imageinfo?: Array<{ url?: string; thumburl?: string; mime?: string; width?: number; height?: number }> }
+        >;
       };
-      const results = data.results || [];
-      if (results.length === 0) continue;
+    };
 
-      let idx = 0;
-      if (nonce) {
-        const hash = createHash("sha1").update(nonce).digest()[0];
-        idx = hash % results.length;
+    const pages = Object.values(data.query?.pages || {});
+    const valid = pages
+      .map((p) => p.imageinfo?.[0])
+      .filter(
+        (info): info is { url?: string; thumburl?: string; mime?: string; width?: number; height?: number } =>
+          !!info &&
+          (info.mime === "image/jpeg" || info.mime === "image/png" || info.mime === "image/webp") &&
+          (info.width ?? 0) >= 600 &&
+          !!(info.thumburl || info.url),
+      );
+
+    if (valid.length === 0) return null;
+    const picked = valid[seedHash % Math.min(4, valid.length)];
+    return picked.thumburl || picked.url || null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchTopicImageUrl(prompt: string, aspect: AspectRatio, nonce?: string): Promise<string> {
+  const key = process.env.UNSPLASH_ACCESS_KEY?.trim();
+  const orientation = aspect === "1:1" ? "squarish" : "landscape";
+  const queries = buildSearchQueries(prompt);
+  const seedHash = createHash("sha1").update(`${prompt}|${nonce || ""}`).digest()[0];
+
+  if (key) {
+    for (const q of queries) {
+      try {
+        const searchUrl = new URL("https://api.unsplash.com/search/photos");
+        searchUrl.searchParams.set("query", q);
+        searchUrl.searchParams.set("orientation", orientation);
+        searchUrl.searchParams.set("per_page", "10");
+        searchUrl.searchParams.set("content_filter", "high");
+
+        const res = await fetch(searchUrl.toString(), {
+          headers: { Authorization: `Client-ID ${key}` },
+        });
+
+        if (!res.ok) {
+          // Stop hitting Unsplash if rate-limited or unauthorized
+          if (res.status === 401 || res.status === 403 || res.status === 429) break;
+          continue;
+        }
+
+        const data = (await res.json()) as {
+          results?: Array<{ urls?: { regular?: string; small?: string } }>;
+        };
+        const results = data.results || [];
+        if (results.length === 0) continue;
+
+        const poolSize = Math.min(nonce ? results.length : 5, results.length);
+        const idx = seedHash % poolSize;
+        const imgUrl = results[idx]?.urls?.regular || results[idx]?.urls?.small;
+        if (imgUrl) return imgUrl;
+      } catch {
+        continue;
       }
-      const imgUrl = results[idx]?.urls?.regular || results[idx]?.urls?.small;
-      if (imgUrl) return imgUrl;
-    } catch {
-      continue;
     }
   }
 
-  const hashIdx = createHash("sha1").update(prompt + (nonce || "")).digest()[0];
-  return PUBLIC_FALLBACK_IMAGES[hashIdx % PUBLIC_FALLBACK_IMAGES.length];
+  // Fallback to topic-matched Wikimedia Commons search
+  for (const q of queries.slice(0, 3)) {
+    const wikiUrl = await searchWikimediaImage(q, seedHash);
+    if (wikiUrl) return wikiUrl;
+  }
+
+  throw new ApiError(502, "No topic-related image was found for this slide.");
 }
 
 export async function generateImage(opts: {
@@ -138,7 +223,7 @@ export async function generateImage(opts: {
   const id = imageKey(prompt, themeStyle, aspect, nonce);
 
   if (useUnsplash()) {
-    const imageUrl = await fetchUnsplashUrl(prompt, aspect, nonce);
+    const imageUrl = await fetchTopicImageUrl(prompt, aspect, nonce);
     return { id, url: imageUrl, cached: false };
   }
 

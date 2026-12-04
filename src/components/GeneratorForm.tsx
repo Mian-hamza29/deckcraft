@@ -206,6 +206,7 @@ export default function GeneratorForm() {
         <GenerationOverlay
           isGenerating={!progress.done}
           progressStep={progress.step}
+          progressPercent={progress.current}
           error={error}
           onClose={() => {
             abort.current?.abort();

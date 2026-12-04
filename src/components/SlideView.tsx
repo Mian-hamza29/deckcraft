@@ -232,9 +232,24 @@ function Chart({ chart }: { chart: ChartData }) {
   );
 }
 
-function sizeFor(texts: string[], big = 28, small = 22): number {
+function sizeFor(texts: string[], big = 26, small = 20): number {
   const len = texts.join(" ").length;
-  return len > 230 ? small - 2 : len > 150 ? small : big;
+  if (len > 420) return Math.max(15, small - 4);
+  if (len > 300) return Math.max(16, small - 2);
+  if (len > 180) return small;
+  return big;
+}
+
+function titleSizeFor(text: string, isXl: boolean, aspect: AspectRatio): React.CSSProperties | undefined {
+  const len = text.trim().length;
+  if (isXl) {
+    if (len > 70) return { fontSize: aspect === "1:1" ? 44 : 50 };
+    if (len > 45) return { fontSize: aspect === "1:1" ? 52 : 58 };
+    return undefined;
+  }
+  if (len > 75) return { fontSize: aspect === "1:1" ? 32 : 34 };
+  if (len > 52) return { fontSize: aspect === "1:1" ? 36 : 40 };
+  return undefined;
 }
 
 export function SlideContent({
@@ -251,9 +266,20 @@ export function SlideContent({
   const set = (patch: Partial<Slide>) => ctx.onChange?.(patch);
   const img0 = slide.images[0];
   const ov = (img: SlideImage | undefined) => img?.overlay ?? theme.overlay;
-  const title = (cls = "", style?: React.CSSProperties) => (
-    <E tag="h1" value={slide.title} onCommit={(v) => set({ title: v })} ctx={ctx} className={`sl-title ${cls}`} style={style} />
-  );
+  const title = (cls = "", style?: React.CSSProperties) => {
+    const isXl = cls.includes("sl-title-xl");
+    const autoStyle = titleSizeFor(slide.title, isXl, aspect);
+    return (
+      <E
+        tag="h1"
+        value={slide.title}
+        onCommit={(v) => set({ title: v })}
+        ctx={ctx}
+        className={`sl-title ${cls}`}
+        style={{ ...autoStyle, ...style }}
+      />
+    );
+  };
   const bullets = (slide.bullets ?? []).map((b, i) => (
     <li key={i}>
       <E
@@ -269,7 +295,7 @@ export function SlideContent({
       />
     </li>
   ));
-  const bfs = sizeFor(slide.bullets ?? []);
+  const bfs = sizeFor([...(slide.bullets ?? []), slide.body ?? "", slide.title], 25, 19);
   const bgImage = (
     <>
       <ImageBox img={img0} ctx={ctx} className="sl-bg" />
@@ -383,40 +409,46 @@ export function SlideContent({
       );
     }
 
-    case "three-card":
+    case "three-card": {
+      const cards = (slide.cards ?? []).slice(0, 3);
+      const textFs = sizeFor(cards.map((c) => `${c.title} ${c.text}`), 20, 17);
       return (
         <div className="sl-root sl-pad">
           <Deco theme={theme} />
           {title()}
           <div className="sl-cards">
-            {(slide.cards ?? []).slice(0, 3).map((c, i) => (
+            {cards.map((c, i) => (
               <div key={i} className="sl-card">
                 <div className="sl-num">{i + 1}</div>
-                <E value={c.title} ctx={ctx} className="sl-card-title" onCommit={(v) => { const cards = [...(slide.cards ?? [])]; cards[i] = { ...c, title: v }; set({ cards }); }} />
-                <E value={c.text} ctx={ctx} className="sl-card-text sl-muted" onCommit={(v) => { const cards = [...(slide.cards ?? [])]; cards[i] = { ...c, text: v }; set({ cards }); }} />
+                <E value={c.title} ctx={ctx} className="sl-card-title" style={{ fontSize: textFs + 6 }} onCommit={(v) => { const next = [...(slide.cards ?? [])]; next[i] = { ...c, title: v }; set({ cards: next }); }} />
+                <E value={c.text} ctx={ctx} className="sl-card-text sl-muted" style={{ fontSize: textFs }} onCommit={(v) => { const next = [...(slide.cards ?? [])]; next[i] = { ...c, text: v }; set({ cards: next }); }} />
               </div>
             ))}
           </div>
         </div>
       );
+    }
 
-    case "infographic":
+    case "infographic": {
+      const cards = (slide.cards ?? []).slice(0, 4);
+      const textFs = sizeFor(cards.map((c) => `${c.title} ${c.text}`), 19, 16);
       return (
         <div className="sl-root sl-pad">
           <Deco theme={theme} />
           {title()}
           <div className="sl-info">
             <div className="sl-info-line" />
-            {(slide.cards ?? []).slice(0, 4).map((c, i) => (
+            {cards.map((c, i) => (
               <div key={i} className="sl-info-item">
                 <div className="sl-info-dot">{i + 1}</div>
-                <E value={c.title} ctx={ctx} className="sl-card-title" onCommit={(v) => { const cards = [...(slide.cards ?? [])]; cards[i] = { ...c, title: v }; set({ cards }); }} />
-                <E value={c.text} ctx={ctx} className="sl-card-text sl-muted" onCommit={(v) => { const cards = [...(slide.cards ?? [])]; cards[i] = { ...c, text: v }; set({ cards }); }} />
+                <E value={c.title} ctx={ctx} className="sl-card-title" style={{ fontSize: textFs + 5 }} onCommit={(v) => { const next = [...(slide.cards ?? [])]; next[i] = { ...c, title: v }; set({ cards: next }); }} />
+                <E value={c.text} ctx={ctx} className="sl-card-text sl-muted" style={{ fontSize: textFs }} onCommit={(v) => { const next = [...(slide.cards ?? [])]; next[i] = { ...c, text: v }; set({ cards: next }); }} />
               </div>
             ))}
           </div>
         </div>
       );
+    }
 
     case "statistics":
       return (
@@ -438,48 +470,59 @@ export function SlideContent({
         </div>
       );
 
-    case "timeline":
+    case "timeline": {
+      const steps = (slide.steps ?? []).slice(0, 6);
+      const totalChars = steps.reduce((acc, s) => acc + s.title.length + s.text.length, 0);
+      const dense = steps.length >= 5 || totalChars > 460;
+      const med = steps.length >= 4 || totalChars > 300;
+      const titleFs = dense ? 18 : med ? 20 : 23;
+      const textFs = dense ? 14 : med ? 16 : 18;
       return (
         <div className="sl-root sl-pad">
           <Deco theme={theme} />
           {title()}
           <div className="sl-timeline">
             <div className="sl-tl-line" />
-            {(slide.steps ?? []).slice(0, 6).map((s, i) => (
-              <div key={i} className={`sl-tl-item ${i % 2 ? "sl-tl-down" : "sl-tl-up"}`}>
-                <div className="sl-tl-text">
-                  <E value={s.title} ctx={ctx} className="sl-card-title" onCommit={(v) => { const steps = [...(slide.steps ?? [])]; steps[i] = { ...s, title: v }; set({ steps }); }} />
-                  <E value={s.text} ctx={ctx} className="sl-card-text sl-muted" onCommit={(v) => { const steps = [...(slide.steps ?? [])]; steps[i] = { ...s, text: v }; set({ steps }); }} />
-                </div>
+            {steps.map((s, i) => (
+              <div key={i} className="sl-tl-item">
                 <div className="sl-tl-dot" />
+                <div className="sl-tl-text">
+                  <E value={s.title} ctx={ctx} className="sl-card-title" style={{ fontSize: titleFs }} onCommit={(v) => { const next = [...(slide.steps ?? [])]; next[i] = { ...s, title: v }; set({ steps: next }); }} />
+                  <E value={s.text} ctx={ctx} className="sl-card-text sl-muted" style={{ fontSize: textFs }} onCommit={(v) => { const next = [...(slide.steps ?? [])]; next[i] = { ...s, text: v }; set({ steps: next }); }} />
+                </div>
               </div>
             ))}
           </div>
         </div>
       );
+    }
 
-    case "process":
+    case "process": {
+      const steps = (slide.steps ?? []).slice(0, 5);
+      const textFs = sizeFor(steps.map((s) => `${s.title} ${s.text}`), 19, 16);
       return (
         <div className="sl-root sl-pad">
           <Deco theme={theme} />
           {title()}
           <div className="sl-process">
-            {(slide.steps ?? []).slice(0, 5).map((s, i, arr) => (
+            {steps.map((s, i, arr) => (
               <div key={i} className="sl-step">
                 <div className="sl-step-head">
                   <span className="sl-num">{i + 1}</span>
                   {i < arr.length - 1 && <span className="sl-step-arrow">→</span>}
                 </div>
-                <E value={s.title} ctx={ctx} className="sl-card-title" onCommit={(v) => { const steps = [...(slide.steps ?? [])]; steps[i] = { ...s, title: v }; set({ steps }); }} />
-                <E value={s.text} ctx={ctx} className="sl-card-text sl-muted" onCommit={(v) => { const steps = [...(slide.steps ?? [])]; steps[i] = { ...s, text: v }; set({ steps }); }} />
+                <E value={s.title} ctx={ctx} className="sl-card-title" style={{ fontSize: textFs + 5 }} onCommit={(v) => { const next = [...(slide.steps ?? [])]; next[i] = { ...s, title: v }; set({ steps: next }); }} />
+                <E value={s.text} ctx={ctx} className="sl-card-text sl-muted" style={{ fontSize: textFs }} onCommit={(v) => { const next = [...(slide.steps ?? [])]; next[i] = { ...s, text: v }; set({ steps: next }); }} />
               </div>
             ))}
           </div>
         </div>
       );
+    }
 
     case "comparison": {
-      const cmp = slide.comparison!;
+      const cmp = slide.comparison ?? { left: { title: "Option A", points: [] }, right: { title: "Option B", points: [] } };
+      const cmpFs = sizeFor([...cmp.left.points, ...cmp.right.points], 21, 17);
       const side = (k: "left" | "right") => (
         <div className={`sl-cmp sl-cmp-${k}`}>
           <E
@@ -488,7 +531,7 @@ export function SlideContent({
             className="sl-cmp-title"
             onCommit={(v) => set({ comparison: { ...cmp, [k]: { ...cmp[k], title: v } } })}
           />
-          <ul className="sl-bullets" style={{ fontSize: 24 }}>
+          <ul className="sl-bullets" style={{ fontSize: cmpFs }}>
             {cmp[k].points.map((p, i) => (
               <li key={i}>
                 <E

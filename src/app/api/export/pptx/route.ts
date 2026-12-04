@@ -12,10 +12,22 @@ const hex = (c: string) => c.replace("#", "").toUpperCase();
 async function imageData(img?: SlideImage): Promise<string | null> {
   if (!img?.url || img.status === "error") return null;
   const m = img.url.match(/^\/api\/images\/([a-f0-9]+)$/);
-  if (!m) return null;
-  const buf = await readStored(m[1]);
-  if (!buf) return null;
-  return `data:${sniffMime(buf)};base64,${buf.toString("base64")}`;
+  if (m) {
+    const buf = await readStored(m[1]);
+    if (!buf) return null;
+    return `data:${sniffMime(buf)};base64,${buf.toString("base64")}`;
+  }
+  if (/^https?:\/\//i.test(img.url)) {
+    try {
+      const res = await fetch(img.url);
+      if (!res.ok) return null;
+      const buf = Buffer.from(await res.arrayBuffer());
+      return `data:${sniffMime(buf)};base64,${buf.toString("base64")}`;
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 export async function POST(req: Request) {
