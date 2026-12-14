@@ -9,9 +9,9 @@ const words = (s: string) => s.trim().split(/\s+/).filter(Boolean).length;
 
 const BULLET_LAYOUTS = new Set(["image-text", "text-image", "two-column", "conclusion"]);
 
-export const UNSOURCED_NOTE = "Approximate, model-estimated figures — verify before presenting";
+export const UNSOURCED_NOTE = "Unverified estimate — confirm primary source before presenting";
 
-/** Returns human-readable problems; empty array means the draft is acceptable. */
+/** Returns human-readable problems; empty array means the draft meets executive standards. */
 export function checkSlides(slides: SlideDraft[]): string[] {
   const issues: string[] = [];
   const titles = new Set<string>();
@@ -19,7 +19,7 @@ export function checkSlides(slides: SlideDraft[]): string[] {
     const n = `Slide ${i + 1} ("${s.title.slice(0, 40)}")`;
     const isEnd = i === 0 || i === slides.length - 1;
     if (GENERIC_TITLE.test(s.title.trim()) && !(isEnd && words(s.title) > 1))
-      issues.push(`${n}: title is generic — state the slide's actual point.`);
+      issues.push(`${n}: title is generic — make it action-oriented.`);
     if (titles.has(s.title.trim().toLowerCase())) issues.push(`${n}: duplicate title.`);
     titles.add(s.title.trim().toLowerCase());
 
@@ -32,36 +32,43 @@ export function checkSlides(slides: SlideDraft[]): string[] {
       ...(s.steps ?? []).map((c) => `${c.title} ${c.text}`),
     ];
     const filler = textBlobs.find((t) => FILLER.test(t));
-    if (filler) issues.push(`${n}: contains filler/placeholder wording ("${filler.slice(0, 60)}").`);
+    if (filler) issues.push(`${n}: contains filler wording ("${filler.slice(0, 60)}").`);
 
     if (BULLET_LAYOUTS.has(s.layout)) {
       const b = s.bullets ?? [];
       const min = s.layout === "two-column" ? 4 : 3;
-      if (b.length < min) issues.push(`${n}: needs at least ${min} explained bullets (has ${b.length}).`);
-      const thin = b.filter((x) => words(x) < 8);
-      if (b.length && thin.length > Math.floor(b.length / 2))
-        issues.push(`${n}: bullets are too thin — each needs a lead term plus a one-sentence explanation.`);
-      if (!s.takeaway && s.layout !== "conclusion") issues.push(`${n}: missing takeaway.`);
+      if (b.length < min) issues.push(`${n}: needs at least ${min} concise bullets (has ${b.length}).`);
+      const verbose = b.filter((x) => words(x) > 16);
+      if (verbose.length > 0) issues.push(`${n}: shorten verbose bullets to under 15 words each.`);
+      if (!s.takeaway && s.layout !== "conclusion") issues.push(`${n}: missing single-line takeaway.`);
     }
     if (s.layout === "three-card" || s.layout === "infographic") {
       if ((s.cards?.length ?? 0) < 3) issues.push(`${n}: needs at least 3 cards.`);
-      if ((s.cards ?? []).some((c) => words(c.text) < 6)) issues.push(`${n}: card text is too short to explain anything.`);
+      if ((s.cards ?? []).some((c) => words(c.text) < 4)) issues.push(`${n}: card explanation is too sparse.`);
     }
     if (s.layout === "timeline" || s.layout === "process") {
       if ((s.steps?.length ?? 0) < 3) issues.push(`${n}: needs at least 3 steps.`);
-      if ((s.steps ?? []).some((c) => words(c.text) < 5)) issues.push(`${n}: step explanations are too short.`);
+      if ((s.steps ?? []).some((c) => words(c.text) < 4)) issues.push(`${n}: step explanation is too sparse.`);
     }
     if (s.layout === "statistics") {
       const st = s.stats ?? [];
-      if (st.some((x) => !/\d/.test(x.value) || words(x.label) < 3))
-        issues.push(`${n}: stats need real numeric values with descriptive labels (what is measured, where).`);
+      if (st.length < 2 || st.some((x) => !/\d/.test(x.value) || words(x.label) < 2))
+        issues.push(`${n}: stats need >=2 real numeric values with exact metric labels.`);
+      if (!s.sourceNote?.trim()) issues.push(`${n}: statistics slide missing primary sourceNote.`);
+    }
+    if (s.layout === "chart") {
+      const ch = s.chart;
+      if (!ch || ch.labels.length < 2 || ch.values.length < 2 || ch.values.every((v) => v === 0)) {
+        issues.push(`${n}: chart has empty or missing data — provide real series or convert to comparison/text.`);
+      }
+      if (!s.sourceNote?.trim()) issues.push(`${n}: chart slide missing primary sourceNote.`);
     }
     if (s.layout === "comparison") {
       const c = s.comparison;
       if (!c || c.left.points.length < 3 || c.right.points.length < 3)
-        issues.push(`${n}: comparison needs 3-4 specific points on each side.`);
+        issues.push(`${n}: comparison needs 3-4 concise points on each side.`);
     }
-    if (i > 0 && words(s.notes ?? "") < 20) issues.push(`${n}: speaker notes should be 3-5 sentences of extra depth.`);
+    if (i > 0 && words(s.notes ?? "") < 15) issues.push(`${n}: speaker notes need 3-4 sentences of context.`);
   });
   return issues;
 }
@@ -76,8 +83,8 @@ export function labelUnsourced(slides: SlideDraft[]): SlideDraft[] {
 }
 
 /**
- * Anchors an image prompt to the user's topic so the picture is about the
- * subject, not just the slide's wording. Idempotent.
+ * Anchors an image prompt to the user's topic so the picture illustrates
+ * the subject concept, not generic stock imagery. Idempotent.
  */
 export function anchorPrompt(topic: string, prompt: string): string {
   const p = prompt.trim();

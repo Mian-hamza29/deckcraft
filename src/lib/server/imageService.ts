@@ -106,14 +106,12 @@ function buildSearchQueries(prompt: string): string[] {
     [...topicWords.slice(0, 2), ...sceneWords.slice(0, 3)].join(" "),
     [...sceneWords.slice(0, 3), ...topicWords.slice(0, 1)].join(" "),
     sceneWords.slice(0, 3).join(" "),
-    topicWords.slice(0, 3).join(" "),
-    topicWords.slice(0, 1).join(" "),
-    sceneWords.slice(0, 1).join(" "),
+    topicWords.slice(0, 2).join(" "),
   ]
     .map((q) => q.trim())
-    .filter(Boolean);
+    .filter((q) => q.split(/\s+/).length >= 2 || topicWords.length <= 1);
 
-  return Array.from(new Set(candidates));
+  return Array.from(new Set(candidates.length ? candidates : [extractKeywords(prompt).slice(0, 3).join(" ")].filter(Boolean)));
 }
 
 async function searchWikimediaImage(query: string, seedHash: number): Promise<string | null> {
@@ -188,14 +186,28 @@ async function fetchTopicImageUrl(prompt: string, aspect: AspectRatio, nonce?: s
         }
 
         const data = (await res.json()) as {
-          results?: Array<{ urls?: { regular?: string; small?: string } }>;
+          results?: Array<{
+            alt_description?: string | null;
+            description?: string | null;
+            urls?: { regular?: string; small?: string };
+          }>;
         };
         const results = data.results || [];
         if (results.length === 0) continue;
 
-        const poolSize = Math.min(nonce ? results.length : 5, results.length);
-        const idx = seedHash % poolSize;
-        const imgUrl = results[idx]?.urls?.regular || results[idx]?.urls?.small;
+        const targetWords = new Set(extractKeywords(prompt));
+        const scored = results
+          .map((r, pos) => {
+            const descWords = extractKeywords(`${r.alt_description || ""} ${r.description || ""}`);
+            const overlap = descWords.filter((w) => targetWords.has(w)).length;
+            return { r, overlap, pos };
+          })
+          .sort((a, b) => b.overlap - a.overlap || a.pos - b.pos);
+
+        const topScore = scored[0].overlap;
+        const bestPool = scored.filter((x) => x.overlap >= Math.max(0, topScore - 1)).slice(0, nonce ? 6 : 3);
+        const picked = bestPool[seedHash % bestPool.length]?.r ?? results[0];
+        const imgUrl = picked?.urls?.regular || picked?.urls?.small;
         if (imgUrl) return imgUrl;
       } catch {
         continue;

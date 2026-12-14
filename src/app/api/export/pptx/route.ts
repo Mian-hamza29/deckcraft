@@ -74,13 +74,15 @@ export async function POST(req: Request) {
           items.map((t) => ({ text: t, options: { bullet: { indent: 18 }, breakLine: true, paraSpaceAfter: 10 } })),
           { x: k(x), y: k(y), w: k(w), h: k(h), fontFace: BF, fontSize: fs(size), color, valign: "top", fit: "shrink", margin: 0 },
         );
-      const pic = (data: string | null, x: number, y: number, w: number, h: number, img0?: SlideImage) => {
+      const pic = (data: string | null, x: number, y: number, w: number, h: number) => {
         if (data) {
           sl.addImage({ data, x: k(x), y: k(y), w: k(w), h: k(h), sizing: { type: "cover", w: k(w), h: k(h) } });
-        } else {
-          sl.addShape(pptx.ShapeType.rect, { x: k(x), y: k(y), w: k(w), h: k(h), fill: { color: C.surface }, line: { color: C.muted, width: 0.5 } });
-          sl.addText(img0?.status === "error" ? "Image failed" : "Image not generated", { x: k(x), y: k(y), w: k(w), h: k(h), align: "center", valign: "middle", color: C.muted, fontFace: BF, fontSize: 12 });
         }
+      };
+      const takeawayBox = (text?: string, y = PH - 84) => {
+        if (!text) return;
+        sl.addShape(pptx.ShapeType.rect, { x: k(P), y: k(y), w: k(6), h: k(36), fill: { color: C.accent }, line: { color: C.accent, width: 0 } });
+        sl.addText(text, { x: k(P + 16), y: k(y), w: k(PW - P * 2 - 16), h: k(36), fontFace: BF, bold: true, fontSize: fs(16), color: C.text, valign: "middle", fit: "shrink", margin: 0 });
       };
       const scrim = (alpha: number) =>
         sl.addShape(pptx.ShapeType.rect, { x: 0, y: 0, w: IW, h: IH, fill: { color: "000000", transparency: Math.round((1 - alpha) * 100) }, line: { color: "000000", width: 0, transparency: 100 } });
@@ -104,12 +106,18 @@ export async function POST(req: Request) {
           break;
         case "image-text":
         case "text-image": {
-          const imgW = (PW - P * 2) * 0.44;
-          const imgX = s.layout === "image-text" ? P : PW - P - imgW;
-          const txtX = s.layout === "image-text" ? P + imgW + 56 : P;
-          pic(img, imgX, P, imgW, PH - P * 2, s.images[0]);
-          title(txtX, P + 30, PW - P * 2 - imgW - 56, 150, C.text, 44);
-          bulletText(s.bullets ?? [], txtX, P + 200, PW - P * 2 - imgW - 56, PH - P * 2 - 220, C.text, 24);
+          if (img) {
+            const imgW = (PW - P * 2) * 0.44;
+            const imgX = s.layout === "image-text" ? P : PW - P - imgW;
+            const txtX = s.layout === "image-text" ? P + imgW + 56 : P;
+            pic(img, imgX, P, imgW, PH - P * 2);
+            title(txtX, P + 20, PW - P * 2 - imgW - 56, 130, C.text, 44);
+            bulletText(s.bullets ?? [], txtX, P + 170, PW - P * 2 - imgW - 56, PH - P * 2 - 250, C.text, 22);
+          } else {
+            title(P, P + 20, PW - P * 2, 120, C.text, 44);
+            bulletText(s.bullets ?? [], P, P + 165, PW - P * 2, PH - P * 2 - 245, C.text, 24);
+          }
+          takeawayBox(s.takeaway);
           break;
         }
         case "full-bleed":
@@ -123,10 +131,11 @@ export async function POST(req: Request) {
           title(P + 8, 56, PW - P * 2, 110, C.text, 44);
           const b = s.bullets ?? [];
           const half = Math.ceil(b.length / 2);
-          const colW = (PW - P * 2 - 80) * 0.36;
-          bulletText(b.slice(0, half), P + 8, 200, colW, PH - 260, C.text, 22);
-          bulletText(b.slice(half), P + 8 + colW + 40, 200, colW, PH - 260, C.text, 22);
-          pic(img, PW - P - (PW - P * 2) * 0.26, 200, (PW - P * 2) * 0.26, PH - 270, s.images[0]);
+          const colW = img ? (PW - P * 2 - 80) * 0.36 : (PW - P * 2 - 48) * 0.48;
+          bulletText(b.slice(0, half), P + 8, 190, colW, PH - 295, C.text, 21);
+          bulletText(b.slice(half), P + 8 + colW + 40, 190, colW, PH - 295, C.text, 21);
+          if (img) pic(img, PW - P - (PW - P * 2) * 0.26, 190, (PW - P * 2) * 0.26, PH - 300);
+          takeawayBox(s.takeaway);
           break;
         }
         case "three-card":
@@ -137,18 +146,19 @@ export async function POST(req: Request) {
           const w = (PW - P * 2 - gap * (cards.length - 1)) / cards.length;
           cards.forEach((c, i) => {
             const x = P + i * (w + gap);
-            sl.addShape(pptx.ShapeType.roundRect, { x: k(x), y: k(210), w: k(w), h: k(PH - 290), fill: { color: C.surface }, line: { color: C.accent, width: 1 }, rectRadius: 0.1 });
-            sl.addShape(pptx.ShapeType.ellipse, { x: k(x + 24), y: k(232), w: k(48), h: k(48), fill: { color: C.accent }, line: { color: C.accent, width: 0 } });
-            sl.addText(String(i + 1), { x: k(x + 24), y: k(232), w: k(48), h: k(48), align: "center", valign: "middle", color: "FFFFFF", bold: true, fontFace: HF, fontSize: fs(24) });
-            sl.addText(c.title, { x: k(x + 24), y: k(298), w: k(w - 48), h: k(70), fontFace: HF, bold: true, fontSize: fs(26), color: C.text, valign: "top", fit: "shrink", margin: 0 });
-            sl.addText(c.text, { x: k(x + 24), y: k(378), w: k(w - 48), h: k(PH - 480), fontFace: BF, fontSize: fs(20), color: C.muted, valign: "top", fit: "shrink", margin: 0 });
+            sl.addShape(pptx.ShapeType.roundRect, { x: k(x), y: k(200), w: k(w), h: k(PH - 310), fill: { color: C.surface }, line: { color: C.accent, width: 1 }, rectRadius: 0.1 });
+            sl.addShape(pptx.ShapeType.ellipse, { x: k(x + 24), y: k(222), w: k(46), h: k(46), fill: { color: C.accent }, line: { color: C.accent, width: 0 } });
+            sl.addText(String(i + 1), { x: k(x + 24), y: k(222), w: k(46), h: k(46), align: "center", valign: "middle", color: "FFFFFF", bold: true, fontFace: HF, fontSize: fs(22) });
+            sl.addText(c.title, { x: k(x + 24), y: k(286), w: k(w - 48), h: k(68), fontFace: HF, bold: true, fontSize: fs(24), color: C.text, valign: "top", fit: "shrink", margin: 0 });
+            sl.addText(c.text, { x: k(x + 24), y: k(362), w: k(w - 48), h: k(PH - 490), fontFace: BF, fontSize: fs(18), color: C.muted, valign: "top", fit: "shrink", margin: 0 });
           });
+          takeawayBox(s.takeaway);
           break;
         }
         case "statistics": {
           title(P + 8, 56, PW - P * 2, 110, C.text, 44);
           const st = (s.stats ?? []).slice(0, 4);
-          const areaW = (PW - P * 2) * 0.58;
+          const areaW = img ? (PW - P * 2) * 0.58 : PW - P * 2;
           st.forEach((t, i) => {
             const col = i % 2,
               row = Math.floor(i / 2);
@@ -158,7 +168,7 @@ export async function POST(req: Request) {
             sl.addText(t.value, { x: k(x + 20), y: k(y + 14), w: k(areaW / 2 - 52), h: k(90), fontFace: HF, bold: true, fontSize: fs(54), color: C.accent, fit: "shrink", valign: "middle", margin: 0 });
             sl.addText(t.label, { x: k(x + 20), y: k(y + 108), w: k(areaW / 2 - 52), h: k(60), fontFace: BF, fontSize: fs(18), color: C.muted, valign: "top", fit: "shrink", margin: 0 });
           });
-          pic(img, P + areaW + 40, 200, PW - P * 2 - areaW - 40, PH - 290, s.images[0]);
+          if (img) pic(img, P + areaW + 40, 200, PW - P * 2 - areaW - 40, PH - 290);
           if (s.sourceNote) sl.addText(`Source: ${s.sourceNote}`, { x: k(P), y: k(PH - 60), w: k(PW - P * 2), h: k(30), fontFace: BF, fontSize: fs(14), color: C.muted, margin: 0 });
           break;
         }
@@ -215,13 +225,20 @@ export async function POST(req: Request) {
         case "chart": {
           title(P + 8, 56, PW - P * 2, 110, C.text, 44);
           const ch = s.chart;
-          if (ch) {
+          const hasData = !!ch && ch.labels.length >= 2 && ch.values.length >= 2 && !ch.values.every((v) => v === 0);
+          if (hasData && ch) {
             const type = ch.type === "line" ? pptx.ChartType.line : ch.type === "pie" ? pptx.ChartType.pie : pptx.ChartType.bar;
-            sl.addChart(type, [{ name: ch.caption || "Series", labels: ch.labels, values: ch.values }], {
-              x: k(P), y: k(190), w: k(PW - P * 2), h: k(PH - 290),
+            sl.addChart(type, [{ name: ch.caption || s.title, labels: ch.labels, values: ch.values }], {
+              x: k(P), y: k(185), w: k(PW - P * 2), h: k(PH - 285),
               chartColors: [C.accent, C.accent2, "7AA2F7", "F7A072", "6BCB9D", "C792EA"],
-              showLegend: ch.type === "pie", legendPos: "r", showValue: true, catAxisLabelColor: C.muted, valAxisLabelColor: C.muted,
+              showLegend: ch.type === "pie", legendPos: "r", showValue: true,
+              catAxisLabelColor: C.muted, valAxisLabelColor: C.muted,
+              valGridLine: { color: C.muted, style: "dash", size: 0.5 },
+              ...(ch.unit ? { valAxisLabelFormatCode: `0"${ch.unit}"` } : {}),
             });
+          } else {
+            const fallback = s.bullets?.length ? s.bullets : [ch?.caption, s.subtitle, s.body, s.takeaway].filter((x): x is string => !!x);
+            bulletText(fallback, P + 8, 195, PW - P * 2, PH - 290, C.text, 24);
           }
           const note = [s.chart?.caption, s.sourceNote ? `Source: ${s.sourceNote}` : ""].filter(Boolean).join(" · ");
           if (note) sl.addText(note, { x: k(P), y: k(PH - 60), w: k(PW - P * 2), h: k(30), fontFace: BF, fontSize: fs(14), color: C.muted, margin: 0 });
@@ -229,16 +246,20 @@ export async function POST(req: Request) {
         }
         case "gallery": {
           title(P + 8, 56, PW - P * 2, 110, C.text, 44);
-          const w = (PW - P * 2 - 48) / 3;
+          const loaded: string[] = [];
           for (let i = 0; i < 3; i++) {
             const data = await imageData(s.images[i]);
-            pic(data, P + i * (w + 24), 190, w, PH - 330, s.images[i]);
+            if (data) loaded.push(data);
+          }
+          if (loaded.length > 0) {
+            const w = (PW - P * 2 - 24 * (loaded.length - 1)) / loaded.length;
+            loaded.forEach((data, i) => pic(data, P + i * (w + 24), 190, w, PH - 330));
           }
           if (s.subtitle) sl.addText(s.subtitle, { x: k(P), y: k(PH - 120), w: k(PW - P * 2), h: k(60), fontFace: BF, fontSize: fs(22), color: C.muted, margin: 0 });
           break;
         }
         case "conclusion": {
-          const split = PW * 0.6;
+          const split = img ? PW * 0.6 : PW - 88;
           if (img) sl.addImage({ data: img, x: k(split), y: 0, w: IW - k(split), h: IH, sizing: { type: "cover", w: IW - k(split), h: IH } });
           accentBar(88, 130);
           title(88, 160, split - 150, 140, C.onDark, 50);

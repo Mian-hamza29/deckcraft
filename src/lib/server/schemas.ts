@@ -70,21 +70,67 @@ export const SlidesResponseSchema = z.object({ slides: z.array(SlideDraftSchema)
 
 export type SlideDraft = z.infer<typeof SlideDraftSchema>;
 
+function normalizeChart(chart: SlideDraft["chart"]) {
+  if (!chart) return undefined;
+  const count = Math.min(chart.labels.length, chart.values.length);
+  if (count < 2) return undefined;
+  const labels = chart.labels.slice(0, count).map((l) => l.trim()).filter(Boolean);
+  const values = chart.values.slice(0, count).map((v) => Number(v));
+  const aligned = Math.min(labels.length, values.length);
+  if (aligned < 2) return undefined;
+  const cleanVals = values.slice(0, aligned);
+  if (cleanVals.some((v) => !Number.isFinite(v)) || cleanVals.every((v) => v === 0)) return undefined;
+  return {
+    ...chart,
+    labels: labels.slice(0, aligned),
+    values: cleanVals,
+  };
+}
+
 export function draftToSlide(d: SlideDraft, fallbackImageIdea: string): Slide {
   const prompt = d.imagePrompt?.trim() || fallbackImageIdea || d.title;
+  const validChart = normalizeChart(d.chart);
+  const validStats = (d.stats ?? []).filter((s) => /\d/.test(s.value) && s.label.trim().length > 0);
+  let layout = d.layout;
+  let bullets = d.bullets?.length ? d.bullets : undefined;
+
+  if (layout === "chart" && !validChart) {
+    if (d.comparison && d.comparison.left.points.length && d.comparison.right.points.length) {
+      layout = "comparison";
+    } else if ((d.cards?.length ?? 0) >= 3) {
+      layout = "three-card";
+    } else {
+      layout = "image-text";
+      if (!bullets) {
+        const fallbackLines = [d.chart?.caption, d.subtitle, d.body, d.takeaway].filter(
+          (x): x is string => !!x && x.trim().length > 0,
+        );
+        bullets = fallbackLines.length ? fallbackLines : [d.title];
+      }
+    }
+  } else if (layout === "statistics" && validStats.length < 2) {
+    layout = (d.cards?.length ?? 0) >= 3 ? "three-card" : "image-text";
+    if (layout === "image-text" && !bullets) {
+      const statLines = validStats.map((s) => `${s.value} — ${s.label}`);
+      bullets = statLines.length ? statLines : [d.subtitle || d.body || d.title];
+    }
+  } else if (layout === "gallery") {
+    layout = bullets?.length || d.body ? "image-text" : "full-bleed";
+  }
+
   return {
     id: uid("s"),
-    layout: d.layout,
+    layout,
     title: d.title,
     subtitle: d.subtitle || undefined,
     body: d.body || undefined,
-    bullets: d.bullets?.length ? d.bullets : undefined,
+    bullets,
     cards: d.cards?.length ? d.cards : undefined,
-    stats: d.stats?.length ? d.stats : undefined,
+    stats: validStats.length ? validStats : undefined,
     steps: d.steps?.length ? d.steps : undefined,
     quote: d.quote?.text ? d.quote : undefined,
     comparison: d.comparison,
-    chart: d.chart && d.chart.values.length ? d.chart : undefined,
+    chart: validChart,
     takeaway: d.takeaway || undefined,
     sourceNote: d.sourceNote || undefined,
     notes: d.notes || undefined,

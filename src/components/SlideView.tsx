@@ -95,13 +95,14 @@ function ImageBox({
   const base: React.CSSProperties = { borderRadius: radius, ...style };
   const click = () => img && ctx.onSelectImage?.(img.id);
   if (!img) return <div className={`sl-img ${className ?? ""}`} style={base} />;
+  const hasReadyImg = !!img.url && img.status !== "error";
   return (
     <div
       className={`sl-img ${className ?? ""} ${selected ? "sl-img-selected" : ""}`}
       style={base}
       onClick={ctx.editable ? click : undefined}
     >
-      {img.url && img.status !== "error" ? (
+      {hasReadyImg ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
           src={img.url}
@@ -111,100 +112,122 @@ function ImageBox({
           style={{ objectPosition: `${img.focalX}% ${img.focalY}%` }}
         />
       ) : img.status === "error" ? (
-        <div className="sl-img-state sl-img-err">
-          <b>Image failed</b>
-          <span>{img.error}</span>
-          {!ctx.static && ctx.onRetryImage && (
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                ctx.onRetryImage?.(img.id);
-              }}
-            >
-              Retry
-            </button>
-          )}
-        </div>
-      ) : (
+        !ctx.static ? (
+          <div className="sl-img-state sl-img-err">
+            <b>Visual unavailable</b>
+            <span>{img.error}</span>
+            {ctx.onRetryImage && (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  ctx.onRetryImage?.(img.id);
+                }}
+              >
+                Retry
+              </button>
+            )}
+          </div>
+        ) : null
+      ) : !ctx.static ? (
         <div className="sl-img-state sl-shimmer">
-          <span>{img.status === "loading" ? "Generating image…" : "Queued"}</span>
+          <span>{img.status === "loading" ? "Fetching visual…" : "Preparing visual…"}</span>
         </div>
-      )}
+      ) : null}
     </div>
   );
 }
 
-function Deco({ theme }: { theme: Theme }) {
-  switch (theme.shape) {
-    case "bar":
-      return <div className="sl-deco sl-deco-bar" />;
-    case "circle":
-      return <div className="sl-deco sl-deco-circle" />;
-    case "grid":
-      return <div className="sl-deco sl-deco-grid" />;
-    case "corner":
-      return <div className="sl-deco sl-deco-corner" />;
-    default:
-      return null;
-  }
+function Deco() {
+  return null;
 }
 
 function Chart({ chart }: { chart: ChartData }) {
-  const W = 760,
-    H = 340,
-    pad = 36;
-  const max = Math.max(...chart.values, 1);
-  const n = chart.values.length;
+  const count = Math.min(chart.labels.length, chart.values.length);
+  const labels = chart.labels.slice(0, count);
+  const values = chart.values.slice(0, count).map((v) => (Number.isFinite(Number(v)) ? Number(v) : 0));
+  const unit = chart.unit ?? "";
   const colors = ["var(--accent)", "var(--accent2)", "#7aa2f7", "#f7a072", "#6bcB9d", "#c792ea"];
+
   if (chart.type === "pie") {
-    const total = chart.values.reduce((a, b) => a + b, 0) || 1;
+    const total = values.reduce((a, b) => a + Math.max(0, b), 0) || 1;
     let acc = 0;
-    const r = 140,
-      cx = 170,
+    const r = 132,
+      cx = 165,
       cy = 170;
     return (
       <svg viewBox="0 0 760 340" className="sl-chart">
-        {chart.values.map((v, i) => {
+        {values.map((v, i) => {
+          const val = Math.max(0, v);
           const a0 = (acc / total) * Math.PI * 2 - Math.PI / 2;
-          acc += v;
+          acc += val;
           const a1 = (acc / total) * Math.PI * 2 - Math.PI / 2;
           const large = a1 - a0 > Math.PI ? 1 : 0;
           const d = `M${cx} ${cy} L${cx + r * Math.cos(a0)} ${cy + r * Math.sin(a0)} A${r} ${r} 0 ${large} 1 ${cx + r * Math.cos(a1)} ${cy + r * Math.sin(a1)}Z`;
           return <path key={i} d={d} fill={colors[i % colors.length]} stroke="var(--surface)" strokeWidth={3} />;
         })}
-        {chart.labels.map((l, i) => (
-          <g key={i} transform={`translate(380 ${50 + i * 36})`}>
-            <rect width="18" height="18" rx="4" fill={colors[i % colors.length]} />
-            <text x="28" y="14" fontSize="20" fill="var(--text)">
-              {l}: {chart.values[i]}
-              {chart.unit ?? ""}
-            </text>
-          </g>
-        ))}
+        {labels.map((l, i) => {
+          const pct = Math.round((Math.max(0, values[i]) / total) * 100);
+          const short = l.length > 26 ? `${l.slice(0, 24)}…` : l;
+          return (
+            <g key={i} transform={`translate(350 ${44 + i * 38})`}>
+              <rect width="18" height="18" rx="4" fill={colors[i % colors.length]} />
+              <text x="28" y="15" fontSize="18" fill="var(--text)">
+                {short}: {values[i]}
+                {unit} ({pct}%)
+              </text>
+            </g>
+          );
+        })}
       </svg>
     );
   }
-  const bw = (W - pad * 2) / n;
-  const pts = chart.values.map((v, i) => [pad + bw * i + bw / 2, H - pad - (v / max) * (H - pad * 2)] as const);
+
+  const W = 760,
+    H = 340,
+    left = 68,
+    right = 24,
+    top = 28,
+    bottom = 48;
+  const plotW = W - left - right;
+  const plotH = H - top - bottom;
+  const rawMax = Math.max(...values, 1);
+  const max = unit === "%" && rawMax <= 100 && rawMax >= 50 ? 100 : rawMax * 1.12;
+  const bw = plotW / count;
+  const ticks = [0, 0.25, 0.5, 0.75, 1];
+  const pts = values.map((v, i) => [left + bw * i + bw / 2, top + plotH - (Math.max(0, v) / max) * plotH] as const);
+
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="sl-chart">
-      <line x1={pad} y1={H - pad} x2={W - pad} y2={H - pad} stroke="var(--muted)" strokeOpacity=".4" />
+      {ticks.map((t, i) => {
+        const y = top + plotH * (1 - t);
+        const val = Math.round(max * t);
+        return (
+          <g key={i}>
+            <line x1={left} y1={y} x2={W - right} y2={y} stroke="var(--muted)" strokeOpacity={t === 0 ? 0.55 : 0.18} />
+            <text x={left - 10} y={y + 5} textAnchor="end" fontSize="14" fill="var(--muted)">
+              {val}
+              {unit}
+            </text>
+          </g>
+        );
+      })}
+      <line x1={left} y1={top} x2={left} y2={top + plotH} stroke="var(--muted)" strokeOpacity=".45" />
       {chart.type === "bar" &&
-        chart.values.map((v, i) => {
-          const h = (v / max) * (H - pad * 2);
+        values.map((v, i) => {
+          const h = (Math.max(0, v) / max) * plotH;
           return (
             <g key={i}>
               <rect
-                x={pad + bw * i + bw * 0.18}
-                y={H - pad - h}
-                width={bw * 0.64}
+                x={left + bw * i + bw * 0.2}
+                y={top + plotH - h}
+                width={bw * 0.6}
                 height={h}
                 rx="6"
                 fill={colors[i % 2 === 0 ? 0 : 1]}
               />
-              <text x={pad + bw * i + bw / 2} y={H - pad - h - 8} textAnchor="middle" fontSize="18" fill="var(--text)">
+              <text x={left + bw * i + bw / 2} y={top + plotH - h - 7} textAnchor="middle" fontSize="16" fontWeight="600" fill="var(--text)">
                 {v}
-                {chart.unit ?? ""}
+                {unit}
               </text>
             </g>
           );
@@ -214,20 +237,24 @@ function Chart({ chart }: { chart: ChartData }) {
           <polyline fill="none" stroke="var(--accent)" strokeWidth="4" points={pts.map((p) => p.join(",")).join(" ")} />
           {pts.map((p, i) => (
             <g key={i}>
-              <circle cx={p[0]} cy={p[1]} r="7" fill="var(--accent)" />
-              <text x={p[0]} y={p[1] - 14} textAnchor="middle" fontSize="18" fill="var(--text)">
-                {chart.values[i]}
-                {chart.unit ?? ""}
+              <circle cx={p[0]} cy={p[1]} r="6" fill="var(--accent)" />
+              <text x={p[0]} y={p[1] - 12} textAnchor="middle" fontSize="16" fontWeight="600" fill="var(--text)">
+                {values[i]}
+                {unit}
               </text>
             </g>
           ))}
         </>
       )}
-      {chart.labels.map((l, i) => (
-        <text key={i} x={pad + bw * i + bw / 2} y={H - 10} textAnchor="middle" fontSize="18" fill="var(--muted)">
-          {l}
-        </text>
-      ))}
+      {labels.map((l, i) => {
+        const maxChars = Math.max(8, Math.floor(bw / 9));
+        const short = l.length > maxChars ? `${l.slice(0, maxChars - 1)}…` : l;
+        return (
+          <text key={i} x={left + bw * i + bw / 2} y={H - 14} textAnchor="middle" fontSize="15" fill="var(--muted)">
+            {short}
+          </text>
+        );
+      })}
     </svg>
   );
 }
@@ -334,7 +361,7 @@ export function SlideContent({
     case "title-subtitle":
       return (
         <div className="sl-root">
-          <Deco theme={theme} />
+          <Deco />
           <div className="sl-center-text">
             {title("sl-title-xl")}
             <E value={slide.subtitle ?? ""} placeholder="Subtitle" onCommit={(v) => set({ subtitle: v })} ctx={ctx} className="sl-subtitle sl-muted" />
@@ -343,13 +370,15 @@ export function SlideContent({
       );
 
     case "image-text":
-    case "text-image":
+    case "text-image": {
+      const hideImg = !!ctx.static && (!img0?.url || img0.status === "error");
       return (
         <div className={`sl-root sl-split ${slide.layout === "text-image" ? "sl-rev" : ""}`}>
-          <Deco theme={theme} />
-          <div className="sl-split-img">
-            <ImageBox img={img0} ctx={ctx} radius="var(--radius)" style={{ boxShadow: "var(--shadow)" }} />
-          </div>
+          {!hideImg && (
+            <div className="sl-split-img">
+              <ImageBox img={img0} ctx={ctx} radius="var(--radius)" style={{ boxShadow: "var(--shadow)" }} />
+            </div>
+          )}
           <div className="sl-split-text">
             {title()}
             <ul className="sl-bullets" style={{ fontSize: bfs }}>
@@ -358,9 +387,11 @@ export function SlideContent({
             {slide.body && (
               <E value={slide.body} onCommit={(v) => set({ body: v })} ctx={ctx} className="sl-body sl-muted" />
             )}
+            {slide.takeaway && <div className="sl-takeaway">{slide.takeaway}</div>}
           </div>
         </div>
       );
+    }
 
     case "full-bleed":
       return (
@@ -378,13 +409,13 @@ export function SlideContent({
       const b = slide.bullets ?? [];
       const half = Math.ceil(b.length / 2);
       const groups = [b.slice(0, half), b.slice(half)];
+      const hideImg = !!ctx.static && (!img0?.url || img0.status === "error");
       return (
         <div className="sl-root sl-pad">
-          <Deco theme={theme} />
           {title()}
-          <div className="sl-twocol">
+          <div className={`sl-twocol ${hideImg ? "sl-twocol-noimg" : ""}`}>
             {groups.map((g, gi) => (
-              <ul key={gi} className="sl-bullets" style={{ fontSize: sizeFor(g, 26, 21) }}>
+              <ul key={gi} className="sl-bullets" style={{ fontSize: sizeFor(g, 24, 19) }}>
                 {g.map((t, i) => (
                   <li key={i}>
                     <E
@@ -403,8 +434,9 @@ export function SlideContent({
                 ))}
               </ul>
             ))}
-            <ImageBox img={img0} ctx={ctx} radius="var(--radius)" style={{ boxShadow: "var(--shadow)" }} />
+            {!hideImg && <ImageBox img={img0} ctx={ctx} radius="var(--radius)" style={{ boxShadow: "var(--shadow)" }} />}
           </div>
+          {slide.takeaway && <div className="sl-takeaway">{slide.takeaway}</div>}
         </div>
       );
     }
@@ -414,7 +446,6 @@ export function SlideContent({
       const textFs = sizeFor(cards.map((c) => `${c.title} ${c.text}`), 20, 17);
       return (
         <div className="sl-root sl-pad">
-          <Deco theme={theme} />
           {title()}
           <div className="sl-cards">
             {cards.map((c, i) => (
@@ -425,6 +456,7 @@ export function SlideContent({
               </div>
             ))}
           </div>
+          {slide.takeaway && <div className="sl-takeaway">{slide.takeaway}</div>}
         </div>
       );
     }
@@ -434,7 +466,6 @@ export function SlideContent({
       const textFs = sizeFor(cards.map((c) => `${c.title} ${c.text}`), 19, 16);
       return (
         <div className="sl-root sl-pad">
-          <Deco theme={theme} />
           {title()}
           <div className="sl-info">
             <div className="sl-info-line" />
@@ -446,16 +477,17 @@ export function SlideContent({
               </div>
             ))}
           </div>
+          {slide.takeaway && <div className="sl-takeaway">{slide.takeaway}</div>}
         </div>
       );
     }
 
-    case "statistics":
+    case "statistics": {
+      const hideImg = !!ctx.static && (!img0?.url || img0.status === "error");
       return (
         <div className="sl-root sl-pad">
-          <Deco theme={theme} />
           {title()}
-          <div className="sl-stats-wrap">
+          <div className={`sl-stats-wrap ${hideImg ? "sl-stats-noimg" : ""}`}>
             <div className="sl-stats">
               {(slide.stats ?? []).slice(0, 4).map((s, i) => (
                 <div key={i} className="sl-stat">
@@ -464,11 +496,12 @@ export function SlideContent({
                 </div>
               ))}
             </div>
-            <ImageBox img={img0} ctx={ctx} radius="var(--radius)" style={{ boxShadow: "var(--shadow)" }} />
+            {!hideImg && <ImageBox img={img0} ctx={ctx} radius="var(--radius)" style={{ boxShadow: "var(--shadow)" }} />}
           </div>
           {slide.sourceNote && <div className="sl-source">Source: {slide.sourceNote}</div>}
         </div>
       );
+    }
 
     case "timeline": {
       const steps = (slide.steps ?? []).slice(0, 6);
@@ -479,7 +512,6 @@ export function SlideContent({
       const textFs = dense ? 14 : med ? 16 : 18;
       return (
         <div className="sl-root sl-pad">
-          <Deco theme={theme} />
           {title()}
           <div className="sl-timeline">
             <div className="sl-tl-line" />
@@ -502,7 +534,6 @@ export function SlideContent({
       const textFs = sizeFor(steps.map((s) => `${s.title} ${s.text}`), 19, 16);
       return (
         <div className="sl-root sl-pad">
-          <Deco theme={theme} />
           {title()}
           <div className="sl-process">
             {steps.map((s, i, arr) => (
@@ -552,13 +583,13 @@ export function SlideContent({
       );
       return (
         <div className="sl-root sl-pad">
-          <Deco theme={theme} />
           {title()}
           <div className="sl-cmp-wrap">
             {side("left")}
             <div className="sl-vs">VS</div>
             {side("right")}
           </div>
+          {slide.takeaway && <div className="sl-takeaway">{slide.takeaway}</div>}
         </div>
       );
     }
@@ -588,32 +619,53 @@ export function SlideContent({
         </div>
       );
 
-    case "chart":
+    case "chart": {
+      const hasChartData =
+        !!slide.chart &&
+        slide.chart.labels.length >= 2 &&
+        slide.chart.values.length >= 2 &&
+        !slide.chart.values.every((v) => v === 0);
       return (
         <div className="sl-root sl-pad">
-          <Deco theme={theme} />
           {title()}
-          <div className="sl-chart-card">{slide.chart && <Chart chart={slide.chart} />}</div>
+          {hasChartData ? (
+            <div className="sl-chart-card">
+              <Chart chart={slide.chart!} />
+            </div>
+          ) : (
+            <div className="sl-chart-card" style={{ alignItems: "flex-start", justifyContent: "flex-start", padding: "32px 36px" }}>
+              <ul className="sl-bullets" style={{ fontSize: 22, marginTop: 0 }}>
+                {(slide.bullets?.length
+                  ? slide.bullets
+                  : [slide.chart?.caption, slide.subtitle, slide.body, slide.takeaway].filter((x): x is string => !!x)
+                ).map((item, idx) => (
+                  <li key={idx}><span>{item}</span></li>
+                ))}
+              </ul>
+            </div>
+          )}
           <div className="sl-source">
             {slide.chart?.caption}
-            {slide.sourceNote ? ` · Source: ${slide.sourceNote}` : ""}
+            {slide.sourceNote ? `${slide.chart?.caption ? " · " : ""}Source: ${slide.sourceNote}` : ""}
           </div>
         </div>
       );
+    }
 
-    case "gallery":
+    case "gallery": {
+      const readyImgs = slide.images.slice(0, 3).filter((im) => !ctx.static || (!!im.url && im.status !== "error"));
       return (
         <div className="sl-root sl-pad">
-          <Deco theme={theme} />
           {title()}
           <div className="sl-gallery">
-            {slide.images.slice(0, 3).map((im) => (
+            {readyImgs.map((im) => (
               <ImageBox key={im.id} img={im} ctx={ctx} radius="var(--radius)" style={{ boxShadow: "var(--shadow)" }} />
             ))}
           </div>
           <E value={slide.subtitle ?? ""} placeholder="Caption" onCommit={(v) => set({ subtitle: v })} ctx={ctx} className="sl-caption sl-muted" />
         </div>
       );
+    }
 
     case "section":
       return (

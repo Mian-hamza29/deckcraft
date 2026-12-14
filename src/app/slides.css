@@ -21,9 +21,11 @@
 .sl-edit:focus { box-shadow: 0 0 0 3px var(--accent); }
 .sl-edit:empty::before { content: attr(data-placeholder); opacity: .5; }
 
-.sl-bullets { list-style: none; margin: 28px 0 0; padding: 0; display: flex; flex-direction: column; gap: 18px; line-height: 1.35; }
-.sl-bullets li { position: relative; padding-left: 34px; }
-.sl-bullets li::before { content: ""; position: absolute; left: 0; top: .5em; width: 14px; height: 14px; border-radius: calc(var(--radius) / 3); background: var(--accent); }
+.sl-bullets { list-style: none; margin: 22px 0 0; padding: 0; display: flex; flex-direction: column; gap: 14px; line-height: 1.35; }
+.sl-bullets li { position: relative; padding-left: 30px; overflow-wrap: break-word; }
+.sl-bullets li::before { content: ""; position: absolute; left: 0; top: .5em; width: 12px; height: 12px; border-radius: calc(var(--radius) / 3); background: var(--accent); }
+.sl-takeaway { margin-top: 18px; padding: 10px 16px; border-left: 4px solid var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); border-radius: 0 8px 8px 0; font-size: 17px; font-weight: 600; line-height: 1.35; color: var(--text); flex: none; overflow-wrap: break-word; }
+.sl-dark .sl-takeaway { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--on-dark); }
 
 /* images */
 .sl-img { position: relative; overflow: hidden; background: color-mix(in srgb, var(--accent) 12%, var(--surface)); width: 100%; height: 100%; }
@@ -67,6 +69,7 @@
 
 /* two column */
 .sl-twocol { flex: 1; display: grid; grid-template-columns: 1fr 1fr 0.85fr; gap: 32px; margin-top: 12px; min-height: 0; overflow: hidden; }
+.sl-twocol.sl-twocol-noimg { grid-template-columns: 1fr 1fr; }
 .sl-twocol .sl-bullets { margin-top: 18px; gap: 14px; }
 
 /* cards */
@@ -84,6 +87,7 @@
 
 /* stats */
 .sl-stats-wrap { flex: 1; display: grid; grid-template-columns: 1.5fr 1fr; gap: 40px; margin-top: 28px; min-height: 0; overflow: hidden; }
+.sl-stats-wrap.sl-stats-noimg { grid-template-columns: 1fr; }
 .sl-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; align-content: center; min-height: 0; }
 .sl-stat { background: var(--surface); border-radius: var(--radius); padding: 22px 24px; box-shadow: var(--shadow); min-width: 0; }
 .sl-stat-value { font-family: var(--hf); font-weight: var(--hw); font-size: 56px; line-height: 1; color: var(--accent); overflow-wrap: break-word; }
