@@ -1,11 +1,11 @@
 import { z } from "zod";
-import { chatJSON, errorResponse, ApiError } from "@/lib/server/openai";
+import { chatJSON, streamJSON, errorResponse, ApiError } from "@/lib/server/openai";
 import { SLIDES_SYSTEM, slidesUser, singleSlideUser, retryNote } from "@/lib/server/prompts";
 import { anchorPrompt, checkSlides, labelUnsourced } from "@/lib/server/quality";
 import { ConfigSchema, SlidesResponseSchema, draftToSlide } from "@/lib/server/schemas";
 import type { DeckConfig, Outline, Slide } from "@/lib/types";
 
-export const maxDuration = 180;
+export const runtime = "edge";
 
 const OutlineIn = z.object({
   analysis: z.any(),
@@ -47,14 +47,22 @@ function anchorSlide(slide: Slide, topic: string): Slide {
 }
 
 export async function POST(req: Request) {
+  let bodyJson: unknown;
   try {
-    const parsed = Body.safeParse(await req.json());
-    if (!parsed.success) throw new ApiError(400, "Invalid request.");
-    const config = parsed.data.config as unknown as DeckConfig;
-    const outline = parsed.data.outline as unknown as Outline;
+    bodyJson = await req.json();
+  } catch {
+    return errorResponse(new ApiError(400, "Invalid JSON body."));
+  }
 
-    if (parsed.data.single) {
-      const { index, prev, next, instruction } = parsed.data.single;
+  const parsed = Body.safeParse(bodyJson);
+  if (!parsed.success) return errorResponse(new ApiError(400, "Invalid request."));
+  const config = parsed.data.config as unknown as DeckConfig;
+  const outline = parsed.data.outline as unknown as Outline;
+  const single = parsed.data.single;
+
+  return streamJSON(async () => {
+    if (single) {
+      const { index, prev, next, instruction } = single;
       const item = outline.items[index];
       if (!item) throw new ApiError(400, "Slide not found in outline.");
       const raw = await chatJSON(
@@ -65,7 +73,7 @@ export async function POST(req: Request) {
       const r = SlidesResponseSchema.safeParse(raw);
       if (!r.success) throw new ApiError(502, "The AI slide was not in the expected format.");
       const one = draftToSlide(r.data.slides[0], item.imageIdea);
-      return Response.json({ slides: [anchorSlide(one, config.topic)] });
+      return { slides: [anchorSlide(one, config.topic)] };
     }
 
     const userPrompt = slidesUser(config, outline);
@@ -77,11 +85,11 @@ export async function POST(req: Request) {
         throw new ApiError(502, "The AI returned fewer slides than the outline. Please try again.");
       return r.data.slides.slice(0, outline.items.length);
     };
-    // First draft; if it is generic or thin, retry once with specific feedback and keep the better one.
+    const startedAt = Date.now();
     let drafts = await attempt();
     let issues = checkSlides(drafts);
     let retried = false;
-    if (issues.length > 0) {
+    if (issues.length > 0 && Date.now() - startedAt < 4500) {
       retried = true;
       try {
         const second = await attempt(retryNote(issues.slice(0, 12)));
@@ -99,8 +107,6 @@ export async function POST(req: Request) {
     const slides = outline.items.map((it, i) =>
       anchorSlide(draftToSlide(r.data.slides[i], it.imageIdea), config.topic),
     );
-    return Response.json({ slides, quality: { remainingIssues: issues.length, retried } });
-  } catch (e) {
-    return errorResponse(e);
-  }
+    return { slides, quality: { remainingIssues: issues.length, retried } };
+  });
 }

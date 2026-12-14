@@ -14,7 +14,10 @@ async function post<T>(url: string, body: unknown, signal?: AbortSignal): Promis
     throw new Error("Network error. Check your connection and try again.");
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error((data as { error?: string }).error || `Request failed (${res.status}).`);
+  const errMsg = (data as { error?: unknown })?.error;
+  if (!res.ok || (typeof errMsg === "string" && errMsg.length > 0)) {
+    throw new Error(typeof errMsg === "string" ? errMsg : `Request failed (${res.status}).`);
+  }
   return data as T;
 }
 
