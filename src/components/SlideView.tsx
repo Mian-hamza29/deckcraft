@@ -20,6 +20,13 @@ export interface SlideCtx {
   static?: boolean;
 }
 
+function splitLead(text: string): { lead?: string; rest: string } {
+  const clean = text.replace(/\*\*(.*?)\*\*/g, "$1").trim();
+  const m = clean.match(/^([^—:]{2,42}?)\s*(—|:)\s+([\s\S]+)$/);
+  if (!m) return { rest: clean };
+  return { lead: `${m[1]}${m[2] === ":" ? ":" : " —"} `, rest: m[3] };
+}
+
 /** Contenteditable text that commits on blur. */
 function E({
   value,
@@ -29,6 +36,7 @@ function E({
   className,
   style,
   placeholder,
+  boldLead,
 }: {
   value: string;
   onCommit: (v: string) => void;
@@ -37,6 +45,7 @@ function E({
   className?: string;
   style?: React.CSSProperties;
   placeholder?: string;
+  boldLead?: boolean;
 }) {
   const Tag = tag as React.ElementType;
   const ref = useRef<HTMLElement>(null);
@@ -46,9 +55,18 @@ function E({
     }
   }, [value]);
   if (!ctx.editable) {
+    if (boldLead) {
+      const { lead, rest } = splitLead(value);
+      return (
+        <Tag className={className} style={style}>
+          {lead && <strong style={{ fontWeight: 700 }}>{lead}</strong>}
+          {rest}
+        </Tag>
+      );
+    }
     return (
       <Tag className={className} style={style}>
-        {value}
+        {value.replace(/\*\*(.*?)\*\*/g, "$1")}
       </Tag>
     );
   }
@@ -312,6 +330,7 @@ export function SlideContent({
       <E
         tag="span"
         value={b}
+        boldLead
         ctx={ctx}
         onCommit={(v) => {
           const next = [...(slide.bullets ?? [])];
@@ -421,6 +440,7 @@ export function SlideContent({
                     <E
                       tag="span"
                       value={t}
+                      boldLead
                       ctx={ctx}
                       onCommit={(v) => {
                         const next = [...b];

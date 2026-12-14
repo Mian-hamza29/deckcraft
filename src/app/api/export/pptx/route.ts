@@ -69,11 +69,21 @@ export async function POST(req: Request) {
 
       const title = (x: number, y: number, w: number, h: number, color: string, size = 44) =>
         sl.addText(s.title, { x: k(x), y: k(y), w: k(w), h: k(h), fontFace: HF, fontSize: fs(size), bold: true, color, valign: "top", fit: "shrink", margin: 0 });
-      const bulletText = (items: string[], x: number, y: number, w: number, h: number, color: string, size = 24) =>
-        sl.addText(
-          items.map((t) => ({ text: t, options: { bullet: { indent: 18 }, breakLine: true, paraSpaceAfter: 10 } })),
-          { x: k(x), y: k(y), w: k(w), h: k(h), fontFace: BF, fontSize: fs(size), color, valign: "top", fit: "shrink", margin: 0 },
-        );
+      const bulletText = (items: string[], x: number, y: number, w: number, h: number, color: string, size = 24) => {
+        const runs: PptxGenJS.TextProps[] = items.flatMap((raw): PptxGenJS.TextProps[] => {
+          const clean = raw.replace(/\*\*(.*?)\*\*/g, "$1").trim();
+          const m = clean.match(/^([^—:]{2,42}?)\s*(—|:)\s+([\s\S]+)$/);
+          if (!m) {
+            return [{ text: clean, options: { bullet: { indent: 18 }, breakLine: true, paraSpaceAfter: 10 } }];
+          }
+          const lead = `${m[1]}${m[2] === ":" ? ":" : " —"} `;
+          return [
+            { text: lead, options: { bold: true, bullet: { indent: 18 } } },
+            { text: m[3], options: { breakLine: true, paraSpaceAfter: 10 } },
+          ];
+        });
+        return sl.addText(runs, { x: k(x), y: k(y), w: k(w), h: k(h), fontFace: BF, fontSize: fs(size), color, valign: "top", fit: "shrink", margin: 0 });
+      };
       const pic = (data: string | null, x: number, y: number, w: number, h: number) => {
         if (data) {
           sl.addImage({ data, x: k(x), y: k(y), w: k(w), h: k(h), sizing: { type: "cover", w: k(w), h: k(h) } });
